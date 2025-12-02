@@ -1,0 +1,278 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: laravel-config
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+data:
+  APP_NAME: "Laravel Backend"
+  APP_ENV: "production"
+  APP_DEBUG: "false"
+  APP_URL: "https://api.example.com"
+  LOG_CHANNEL: "stdout"
+  LOG_LEVEL: "info"
+  DB_CONNECTION: "mysql"
+  DB_HOST: "mysql-service"
+  DB_PORT: "3306"
+  DB_DATABASE: "laravel"
+  CACHE_DRIVER: "redis"
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ""
+  SESSION_DRIVER: "redis"
+  QUEUE_CONNECTION: "redis"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: laravel-secrets
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+type: Opaque
+stringData:
+  APP_KEY: "base64:your-app-key-here"
+  DB_USERNAME: "laravel"
+  DB_PASSWORD: "secret"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: laravel-storage-pvc
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: local-path
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: laravel-backend
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: laravel-backend
+      app.kubernetes.io/instance: laravel-backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: laravel-backend
+        app.kubernetes.io/instance: laravel-backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: laravel-backend
+          image: laravel-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: laravel-config
+            - secretRef:
+                name: laravel-secrets
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: storage
+              mountPath: /var/www/html/storage
+            - name: cache
+              mountPath: /var/www/html/bootstrap/cache
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: laravel-storage-pvc
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: laravel-backend-service
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8000
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: laravel-backend-ingress
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.example.com
+      secretName: laravel-backend-tls
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: laravel-backend-service
+                port:
+                  number: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: laravel-backend-network-policy
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: laravel-backend
+      app.kubernetes.io/instance: laravel-backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: ingress-nginx
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: laravel-backend
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mysql
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 53
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: laravel-backend-pdb
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: laravel-backend
+      app.kubernetes.io/instance: laravel-backend
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: laravel-backend-hpa
+  namespace: laravel-backend
+  labels:
+    app.kubernetes.io/name: laravel-backend
+    app.kubernetes.io/instance: laravel-backend
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: laravel-backend
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
