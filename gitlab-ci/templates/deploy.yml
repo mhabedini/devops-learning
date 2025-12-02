@@ -1,0 +1,136 @@
+# Deploy Stage Template
+# Template for deploying applications to Kubernetes
+
+.deploy_template: &deploy_template
+  stage: deploy
+  image: argoproj/argocd:latest
+  before_script:
+    - argocd login $ARGOCD_SERVER --grpc-web --username $ARGOCD_USERNAME --password $ARGOCD_PASSWORD
+    - kubectl config set-cluster local --server=https://kubernetes.default.svc --insecure-skip-tls-verify=true
+    - kubectl config set-context local --cluster=local
+    - kubectl config use-context local
+
+# Deploy to Development
+deploy:dev:
+  <<: *deploy_template
+  script:
+    - |
+      # Update image tags in GitOps repository
+      cd gitops/apps/laravel
+      sed -i "s/tag: .*/tag: \"$CI_COMMIT_SHORT_SHA\"/" values.yaml
+      
+      cd ../nextjs
+      sed -i "s/tag: .*/tag: \"$CI_COMMIT_SHORT_SHA\"/" values.yaml
+      
+      # Commit and push changes
+      git config user.email "gitlab-ci@your-org.com"
+      git config user.name "GitLab CI"
+      git add .
+      git commit -m "Update image tags to $CI_COMMIT_SHORT_SHA" || exit 0
+      git push origin HEAD:$CI_DEFAULT_BRANCH
+      
+      # Sync ArgoCD applications
+      argocd app sync laravel --grpc-web
+      argocd app sync nextjs --grpc-web
+      
+      # Wait for sync to complete
+      argocd app wait laravel --health --grpc-web
+      argocd app wait nextjs --health --grpc-web
+  environment:
+    name: development
+    url: https://app.dev.local
+  only:
+    - $CI_DEFAULT_BRANCH
+
+# Deploy to Staging
+deploy:staging:
+  <<: *deploy_template
+  script:
+    - |
+      # Create staging namespace if not exists
+      kubectl create namespace staging --dry-run=client -o yaml | kubectl apply -f -
+      
+      # Deploy staging manifests
+      kubectl apply -f k8s/staging/ -n staging
+      
+      # Update staging deployment with new image
+      kubectl set image deployment/laravel-backend laravel-backend=$CI_REGISTRY_IMAGE/laravel-backend:$CI_COMMIT_SHORT_SHA -n staging
+      kubectl set image deployment/nextjs-frontend nextjs-frontend=$CI_REGISTRY_IMAGE/nextjs-frontend:$CI_COMMIT_SHORT_SHA -n staging
+      
+      # Wait for rollout to complete
+      kubectl rollout status deployment/laravel-backend -n staging
+      kubectl rollout status deployment/nextjs-frontend -n staging
+  environment:
+    name: staging
+    url: https://app.staging.local
+  only:
+    - tags
+
+# Deploy to Production
+deploy:prod:
+  <<: *deploy_template
+  script:
+    - |
+      # Create production namespace if not exists
+      kubectl create namespace production --dry-run=client -o yaml | kubectl apply -f -
+      
+      # Deploy production manifests
+      kubectl apply -f k8s/production/ -n production
+      
+      # Update production deployment with new image (blue-green deployment)
+      kubectl apply -f k8s/production/laravel-deployment-$CI_COMMIT_SHORT_SHA.yaml -n production
+      kubectl apply -f k8s/production/nextjs-deployment-$CI_COMMIT_SHORT_SHA.yaml -n production
+      
+      # Wait for new deployments to be ready
+      kubectl wait --for=condition=available --timeout=300s deployment/laravel-backend-$CI_COMMIT_SHORT_SHA -n production
+      kubectl wait --for=condition=available --timeout=300s deployment/nextjs-frontend-$CI_COMMIT_SHORT_SHA -n production
+      
+      # Switch traffic to new deployments
+      kubectl patch service/laravel-backend -n production -p '{"spec":{"selector":{"version":"'$CI_COMMIT_SHORT_SHA'"}}}'
+      kubectl patch service/nextjs-frontend -n production -p '{"spec":{"selector":{"version":"'$CI_COMMIT_SHORT_SHA'"}}}'
+      
+      # Clean up old deployments (keep last 3)
+      kubectl get deployments -n production -o jsonpath='{.items[?(@.metadata.name~"laravel-backend-.*")].metadata.name}' | sort -r | tail -n +4 | xargs kubectl delete deployment -n production
+      kubectl get deployments -n production -o jsonpath='{.items[?(@.metadata.name~"nextjs-frontend-.*")].metadata.name}' | sort -r | tail -n +4 | xargs kubectl delete deployment -n production
+  environment:
+    name: production
+    url: https://app.your-org.com
+  only:
+    - tags
+  when: manual
+  allow_failure: false
+
+# Database Migration
+deploy:migrate:
+  <<: *deploy_template
+  script:
+    - |
+      # Run database migrations
+      kubectl run migration-job --image=$CI_REGISTRY_IMAGE/laravel-backend:$CI_COMMIT_SHORT_SHA --restart=Never --rm -i --tty -- php artisan migrate --force
+      
+      # Check migration status
+      kubectl logs migration-job
+  environment:
+    name: migration
+  only:
+    changes:
+      - apps/laravel-backend/database/migrations/*
+  when: manual
+
+# Rollback Deployment
+deploy:rollback:
+  <<: *deploy_template
+  script:
+    - |
+      # Get previous deployment
+      PREVIOUS_REVISION=$(kubectl rollout history deployment/$DEPLOYMENT_NAME -n $NAMESPACE | tail -n 2 | head -n 1 | awk '{print $1}')
+      
+      # Rollback to previous revision
+      kubectl rollout undo deployment/$DEPLOYMENT_NAME -n $NAMESPACE --to-revision=$PREVIOUS_REVISION
+      
+      # Wait for rollback to complete
+      kubectl rollout status deployment/$DEPLOYMENT_NAME -n $NAMESPACE
+  environment:
+    name: rollback
+  when: manual
+  allow_failure: false

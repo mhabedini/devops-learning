@@ -1,0 +1,85 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metallb
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    chart: metallb
+    repoURL: https://metallb.github.io/metallb
+    targetRevision: 0.13.12
+    helm:
+      releaseName: metallb
+      values: |
+        controller:
+          enabled: true
+          image:
+            repository: quay.io/metallb/controller
+            tag: v0.13.12
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          nodeSelector:
+            kubernetes.io/os: linux
+          tolerations:
+            - key: node-role.kubernetes.io/master
+              effect: NoSchedule
+              
+        speaker:
+          enabled: true
+          image:
+            repository: quay.io/metallb/speaker
+            tag: v0.13.12
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          nodeSelector:
+            kubernetes.io/os: linux
+          tolerations:
+            - key: node-role.kubernetes.io/master
+              effect: NoSchedule
+              
+        prometheus:
+          enabled: true
+          namespace: monitoring
+          serviceAccount: metallb-prometheus
+          
+        rbac:
+          create: true
+          
+        serviceAccount:
+          create: true
+          
+        crds:
+          enabled: true
+          validation: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: metallb-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 10

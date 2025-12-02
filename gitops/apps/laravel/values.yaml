@@ -1,0 +1,156 @@
+# Laravel Application Configuration
+
+replicaCount: 2
+
+image:
+  repository: your-registry.com/laravel-backend
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  fsGroup: 2000
+
+securityContext:
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: laravel.dev.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: laravel-tls
+      hosts:
+        - laravel.dev.local
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 250m
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - laravel
+          topologyKey: kubernetes.io/hostname
+
+# Laravel specific configuration
+laravel:
+  appKey: "base64:your-app-key-here"
+  appEnv: production
+  appDebug: false
+  appUrl: "https://laravel.dev.local"
+  
+  # Database configuration
+  dbConnection: pgsql
+  dbHost: "{{ .Release.Name }}-postgresql"
+  dbPort: 5432
+  dbDatabase: laravel
+  dbUsername: laravel
+  
+  # Redis configuration
+  redisHost: "{{ .Release.Name }}-redis-master"
+  redisPort: 6379
+  
+  # Queue configuration
+  queueConnection: redis
+  queueDefault: default
+
+# Database configuration
+postgresql:
+  enabled: true
+  auth:
+    database: laravel
+    username: laravel
+    existingSecret: laravel-postgresql-secret
+  primary:
+    resources:
+      limits:
+        memory: 256Mi
+        cpu: 250m
+      requests:
+        memory: 128Mi
+        cpu: 100m
+
+# Redis configuration
+redis:
+  enabled: true
+  auth:
+    existingSecret: laravel-redis-secret
+  master:
+    resources:
+      limits:
+        memory: 256Mi
+        cpu: 250m
+      requests:
+        memory: 128Mi
+        cpu: 100m
+
+# Persistence
+persistence:
+  enabled: true
+  storageClass: "local-path"
+  accessMode: ReadWriteOnce
+  size: 10Gi
+
+# Health checks
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 30
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5

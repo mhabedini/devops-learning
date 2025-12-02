@@ -1,0 +1,404 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storage-platform
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: storage-platform
+    app.kubernetes.io/component: storage
+    app.kubernetes.io/part-of: platform
+spec:
+  project: default
+  source:
+    chart: storage-provisioner
+    repoURL: https://charts.k8s-at-home.com
+    targetRevision: 2.0.0
+    helm:
+      releaseName: storage-platform
+      values: |
+        # Local Path Provisioner Configuration
+        localPath:
+          enabled: true
+          
+          image:
+            repository: rancher/local-path-provisioner
+            tag: v0.0.24
+            pullPolicy: IfNotPresent
+          
+          # Storage class configuration
+          storageClass:
+            create: true
+            name: local-path
+            defaultClass: true
+            reclaimPolicy: Delete
+            volumeBindingMode: WaitForFirstConsumer
+            
+            # Custom parameters
+            parameters:
+              nodePath: /opt/local-path-provisioner
+              
+          # Resource limits
+          resources:
+            limits:
+              cpu: 100m
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          
+          # Security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+          
+          # Node selector for local path provisioner
+          nodeSelector:
+            kubernetes.io/os: linux
+          
+          # Tolerations
+          tolerations:
+            - key: node-role.kubernetes.io/master
+              operator: Exists
+              effect: NoSchedule
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+        
+        # NFS Subdir External Provisioner Configuration
+        nfsSubdir:
+          enabled: false  # Enable if you have NFS server
+          
+          image:
+            repository: k8s.gcr.io/sig-storage/nfs-subdir-external-provisioner
+            tag: v4.0.2
+            pullPolicy: IfNotPresent
+          
+          # NFS server configuration
+          nfs:
+            server: "192.168.1.100"  # Change to your NFS server IP
+            path: /mnt/nfs_share
+            mountOptions:
+              - hard
+              - intr
+              - rsize=8192
+              - wsize=8192
+              - timeo=14
+              - retrans=2
+              - noresvport
+          
+          # Storage class configuration
+          storageClass:
+            create: true
+            name: nfs-client
+            defaultClass: false
+            reclaimPolicy: Delete
+            volumeBindingMode: Immediate
+            allowVolumeExpansion: true
+            
+            # Custom parameters
+            parameters:
+              archiveOnDelete: "false"
+              
+          # Resource limits
+          resources:
+            limits:
+              cpu: 200m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          
+          # Security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+        
+        # Longhorn Configuration (Distributed Storage)
+        longhorn:
+          enabled: false  # Enable for distributed storage
+          
+          image:
+            repository: longhornio/longhorn-manager
+            tag: v1.5.1
+            pullPolicy: IfNotPresent
+          
+          # Longhorn settings
+          settings:
+            # Backup settings
+            backupTarget: ""
+            backupTargetCredentialSecret: ""
+            
+            # Storage settings
+            defaultDataPath: /var/lib/longhorn
+            defaultDataLocality: disabled
+            replicaSoftAntiAffinity: true
+            replicaAutoBalance: ignored
+            storageMinimalAvailablePercentage: 25
+            storageOverProvisioningPercentage: 200
+            
+            # Performance settings
+            guaranteedEngineManagerCPU: 12
+            guaranteedReplicaManagerCPU: 12
+            
+            # Network settings
+            taintToleration: ""
+            systemManagedPodsImagePullPolicy: if-not-present
+            
+            # Security settings
+            disableRevisionCounter: false
+            salvageExecuted: false
+            
+          # Storage class configuration
+          storageClass:
+            create: true
+            name: longhorn
+            defaultClass: false
+            reclaimPolicy: Delete
+            volumeBindingMode: Immediate
+            allowVolumeExpansion: true
+            
+            # Custom parameters
+            parameters:
+              numberOfReplicas: "3"
+              staleReplicaTimeout: "2880"
+              fromBackup: ""
+              baseImage: ""
+              
+          # Resource limits
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          
+          # Security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+        
+        # Rook-Ceph Configuration (Distributed Storage)
+        rookCeph:
+          enabled: false  # Enable for Ceph-based storage
+          
+          image:
+            repository: rook/ceph
+            tag: v1.12.0
+            pullPolicy: IfNotPresent
+          
+          # Ceph cluster configuration
+          cephCluster:
+            spec:
+              cephVersion:
+                image: ceph/ceph:v17.2.6
+                allowUnsupported: false
+              
+              # Storage configuration
+              storage:
+                useAllNodes: true
+                useAllDevices: false
+                deviceFilter: "^vd."
+                config:
+                  osdsPerDevice: "1"
+                  encryptedDevice: "false"
+              
+              # Network configuration
+              network:
+                provider: host
+                connections:
+                  encryption:
+                    enabled: false
+                  compression:
+                    enabled: false
+              
+              # Placement configuration
+              placement:
+                all:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: role
+                              operator: In
+                              values:
+                                - storage-node
+              
+              # Resource configuration
+              resources:
+                mgr:
+                  limits:
+                    cpu: "1000m"
+                    memory: "1Gi"
+                  requests:
+                    cpu: "500m"
+                    memory: "512Mi"
+                mon:
+                  limits:
+                    cpu: "2000m"
+                    memory: "2Gi"
+                  requests:
+                    cpu: "1000m"
+                    memory: "1Gi"
+                osd:
+                  limits:
+                    cpu: "2000m"
+                    memory: "4Gi"
+                  requests:
+                    cpu: "1000m"
+                    memory: "2Gi"
+          
+          # Storage class configuration
+          storageClass:
+            create: true
+            name: rook-ceph-block
+            defaultClass: false
+            reclaimPolicy: Delete
+            volumeBindingMode: Immediate
+            allowVolumeExpansion: true
+            
+            # Custom parameters
+            parameters:
+              clusterID: rook-ceph
+              pool: replicapool
+              imageFormat: "2"
+              imageFeatures: layering
+              csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+              csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+              csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+              csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+        
+        # Monitoring configuration
+        monitoring:
+          enabled: true
+          serviceMonitor:
+            enabled: true
+            namespace: monitoring
+            interval: 30s
+            scrapeTimeout: 10s
+            labels:
+              app.kubernetes.io/component: storage
+              app.kubernetes.io/part-of: platform
+        
+        # Network policies
+        networkPolicy:
+          enabled: true
+          ingress:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      name: kube-system
+                - namespaceSelector:
+                    matchLabels:
+                      name: monitoring
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: storage
+          egress:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      name: kube-system
+                - namespaceSelector:
+                    matchLabels:
+                      name: monitoring
+        
+        # Service account configuration
+        serviceAccount:
+          create: true
+          name: storage-platform
+          annotations: {}
+        
+        # RBAC configuration
+        rbac:
+          create: true
+        
+        # Health checks
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: storage
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/managed-by: argocd
+        app.kubernetes.io/part-of: platform
+        storage.managed: "true"
+      annotations:
+        argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  revisionHistoryLimit: 10
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+    - group: storage.k8s.io
+      kind: StorageClass
+      jsonPointers:
+        - /metadata/annotations
+  info:
+    - name: "Description"
+      value: "Comprehensive storage platform with local path, NFS, Longhorn, and Rook-Ceph support"
+    - name: "Documentation"
+      value: "https://github.com/rancher/local-path-provisioner"
+    - name: "Version"
+      value: "2.0.0"

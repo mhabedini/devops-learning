@@ -1,0 +1,66 @@
+# Namespace Configuration
+# Core namespaces for local development
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: development
+  labels:
+    environment: development
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: staging
+  labels:
+    environment: staging
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: production
+  labels:
+    environment: production
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    purpose: monitoring
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+  labels:
+    purpose: logging
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress-nginx
+  labels:
+    purpose: ingress
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    purpose: certificates
+    managed-by: gitops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    purpose: gitops
+    managed-by: manual

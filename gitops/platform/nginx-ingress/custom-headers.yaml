@@ -1,0 +1,31 @@
+# Custom headers for NGINX Ingress Controller
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: custom-headers
+  namespace: ingress-nginx
+data:
+  # Security headers for development
+  X-Frame-Options: "DENY"
+  X-Content-Type-Options: "nosniff"
+  X-XSS-Protection: "1; mode=block"
+  Referrer-Policy: "strict-origin-when-cross-origin"
+  
+  # Development-specific headers
+  X-Development-Environment: "true"
+  X-Ingress-Controller: "nginx-local"
+  
+  # CORS headers for local development
+  Access-Control-Allow-Origin: "*"
+  Access-Control-Allow-Methods: "GET, POST, PUT, DELETE, OPTIONS"
+  Access-Control-Allow-Headers: "Content-Type, Authorization, X-Requested-With"
+  Access-Control-Max-Age: "86400"
+  
+  # Cache control for development
+  Cache-Control: "no-cache, no-store, must-revalidate"
+  Pragma: "no-cache"
+  Expires: "0"
+  
+  # Custom headers for local development
+  X-Local-Development: "true"
+  X-Environment: "local"

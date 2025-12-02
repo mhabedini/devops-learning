@@ -1,0 +1,351 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grafana
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    targetRevision: 7.0.19
+    chart: grafana
+    helm:
+      releaseName: grafana
+      values: |
+        # Grafana Configuration
+        grafana:
+          enabled: true
+          replicas: 1
+          
+          # Image configuration
+          image:
+            repository: grafana/grafana
+            tag: 10.2.3
+            pullPolicy: IfNotPresent
+          
+          # Service configuration
+          service:
+            type: ClusterIP
+            port: 80
+            targetPort: 3000
+            annotations: {}
+          
+          # Ingress configuration
+          ingress:
+            enabled: true
+            className: nginx
+            annotations:
+              cert-manager.io/cluster-issuer: letsencrypt-prod
+              nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+              nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+              nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+              nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+            hosts:
+              - grafana.local.dev
+            tls:
+              - secretName: grafana-tls
+                hosts:
+                  - grafana.local.dev
+          
+          # Persistence configuration
+          persistence:
+            enabled: true
+            storageClassName: local-path
+            accessModes:
+              - ReadWriteOnce
+            size: 5Gi
+            finalizers:
+              - kubernetes.io/pvc-protection
+          
+          # Resource management
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "200m"
+          
+          # Security configuration
+          securityContext:
+            runAsUser: 472
+            runAsGroup: 472
+            fsGroup: 472
+            runAsNonRoot: true
+          
+          containerSecurityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false
+            runAsNonRoot: true
+            runAsUser: 472
+          
+          # Admin credentials
+          adminUser: admin
+          adminPassword: admin123
+          admin:
+            existingSecret: grafana-admin-secret
+            userKey: admin-user
+            passwordKey: admin-password
+          
+          # Configuration
+          grafana.ini:
+            server:
+              domain: grafana.local.dev
+              root_url: https://grafana.local.dev
+              serve_from_sub_path: false
+            security:
+              allow_embedding: true
+              disable_gravatar: false
+            users:
+              allow_sign_up: false
+              allow_org_create: false
+              auto_assign_org: true
+              auto_assign_org_role: Viewer
+            auth:
+              disable_login_form: false
+              disable_signout_menu: false
+            auth.anonymous:
+              enabled: false
+            log:
+              mode: console
+              level: info
+            metrics:
+              enabled: true
+              interval_seconds: 10
+              disable_total_stats: false
+            metrics.graphite:
+              address: ""
+              prefix: "prod.grafana.%(instance_name)s."
+          
+          # Data sources configuration
+          datasources:
+            datasources.yaml:
+              apiVersion: 1
+              datasources:
+                - name: Prometheus
+                  type: prometheus
+                  url: http://prometheus-server.monitoring.svc.cluster.local:80
+                  access: proxy
+                  isDefault: true
+                  jsonData:
+                    timeInterval: "30s"
+                    queryTimeout: "60s"
+                    httpMethod: "GET"
+                - name: Elasticsearch
+                  type: elasticsearch
+                  url: http://elk-stack-elasticsearch.elk.svc.cluster.local:9200
+                  access: proxy
+                  database: "logstash-*"
+                  jsonData:
+                    interval: Daily
+                    timeField: "@timestamp"
+                    esVersion: "8.11.1"
+                    maxConcurrentShardRequests: 5
+                    logMessageField: message
+                    logLevelField: level
+                - name: Loki
+                  type: loki
+                  url: http://loki.monitoring.svc.cluster.local:3100
+                  access: proxy
+                  jsonData:
+                    maxLines: 1000
+                - name: Jaeger
+                  type: jaeger
+                  url: http://jaeger-query.observability.svc.cluster.local:16686
+                  access: proxy
+                  jsonData:
+                    tracesToLogs:
+                      datasourceUid: loki
+                      tags: ['job', 'instance', 'pod', 'namespace']
+                      mappedTags: [{ key: 'service.name', value: 'service' }]
+                      mapTagNamesEnabled: false
+                      spanStartTimeShift: 1h
+                      spanEndTimeShift: 1h
+                      filterByTraceID: false
+                      filterBySpanID: false
+          
+          # Dashboard providers configuration
+          dashboardProviders:
+            dashboardproviders.yaml:
+              apiVersion: 1
+              providers:
+                - name: 'default'
+                  orgId: 1
+                  folder: ''
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/default
+                - name: 'kubernetes'
+                  orgId: 1
+                  folder: 'Kubernetes'
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/kubernetes
+                - name: 'applications'
+                  orgId: 1
+                  folder: 'Applications'
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/applications
+          
+          # Dashboards configuration
+          dashboards:
+            default:
+              cluster-health:
+                gnetId: 7249
+                revision: 1
+                datasource: Prometheus
+              node-exporter:
+                gnetId: 11074
+                revision: 9
+                datasource: Prometheus
+              prometheus-overview:
+                gnetId: 3662
+                revision: 2
+                datasource: Prometheus
+            kubernetes:
+              kubernetes-cluster:
+                gnetId: 7249
+                revision: 1
+                datasource: Prometheus
+              kubernetes-cluster-prometheus:
+                gnetId: 12114
+                revision: 2
+                datasource: Prometheus
+              kubernetes-views-pods:
+                gnetId: 15760
+                revision: 1
+                datasource: Prometheus
+              kubernetes-views-nodes:
+                gnetId: 15761
+                revision: 1
+                datasource: Prometheus
+              kubernetes-system-api-server:
+                gnetId: 15762
+                revision: 1
+                datasource: Prometheus
+            applications:
+              redis:
+                gnetId: 763
+                revision: 1
+                datasource: Prometheus
+              meilisearch:
+                gnetId: 17459
+                revision: 1
+                datasource: Prometheus
+              nginx-ingress:
+                gnetId: 9614
+                revision: 1
+                datasource: Prometheus
+          
+          # Alerting configuration
+          alerting:
+            rules.yaml:
+              groups:
+                - name: grafana_alerts
+                  rules:
+                    - alert: GrafanaDown
+                      expr: up{job="grafana"} == 0
+                      for: 5m
+                      labels:
+                        severity: critical
+                      annotations:
+                        summary: "Grafana is down"
+                        description: "Grafana has been down for more than 5 minutes"
+                    - alert: GrafanaHighMemoryUsage
+                      expr: (grafana_stat_totals_memory_usage_bytes / grafana_stat_totals_memory_limit_bytes) > 0.9
+                      for: 10m
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: "Grafana high memory usage"
+                        description: "Grafana memory usage is above 90%"
+          
+          # Sidecar containers configuration
+          sidecar:
+            dashboards:
+              enabled: true
+              label: grafana_dashboard
+              labelValue: "1"
+              folder: /tmp/dashboards
+              defaultFolderName: null
+              searchNamespace: ALL
+              resource: both
+              folderAnnotation: grafana_folder
+              provider:
+                foldersFromFilesStructure: true
+                allowUiUpdates: false
+            datasources:
+              enabled: true
+              label: grafana_datasource
+              labelValue: "1"
+              searchNamespace: ALL
+
+        # Prometheus monitoring
+        serviceMonitor:
+          enabled: true
+          namespace: monitoring
+          interval: 30s
+          scrapeTimeout: 10s
+          labels: {}
+          relabelings: []
+          metricRelabelings: []
+
+        # Network policy
+        networkPolicy:
+          enabled: true
+          allowExternal: true
+
+        # RBAC configuration
+        rbac:
+          create: true
+          pspEnabled: false
+          pspUseAppArmor: false
+          namespaced: false
+          extraRoleRules: []
+          extraClusterRoleRules: []
+
+        # Service account
+        serviceAccount:
+          create: true
+          name: grafana
+          nameTest: grafana-test
+          autoMount: false
+          annotations: {}
+
+        # Test framework
+        testFramework:
+          enabled: true
+          image: busybox
+          tag: latest
+          imagePullPolicy: IfNotPresent
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 10

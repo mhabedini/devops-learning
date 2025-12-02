@@ -1,0 +1,197 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metrics-server
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    chart: metrics-server
+    repoURL: https://kubernetes-sigs.github.io/metrics-server/
+    targetRevision: 3.11.0
+    helm:
+      releaseName: metrics-server
+      values: |
+        image:
+          repository: registry.k8s.io/metrics-server/metrics-server
+          tag: v0.6.4
+          
+        replicas: 1
+        
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+            
+        service:
+          type: ClusterIP
+          port: 443
+          
+        serviceAccount:
+          create: true
+          
+        rbac:
+          create: true
+          pspEnabled: false
+          
+        apiService:
+          create: true
+          
+        args:
+          - --cert-dir=/tmp
+          - --secure-port=4443
+          - --kubelet-insecure-tls=true
+          - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname
+          - --metric-resolution=15s
+          - --tls-cert-file=/etc/kubernetes/pki/apiserver.crt
+          - --tls-private-key-file=/etc/kubernetes/pki/apiserver.key
+          
+        nodeSelector:
+          kubernetes.io/os: linux
+          
+        tolerations:
+          - key: node-role.kubernetes.io/master
+            effect: NoSchedule
+            
+        affinity:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  labelSelector:
+                    matchExpressions:
+                      - key: app.kubernetes.io/name
+                        operator: In
+                        values:
+                          - metrics-server
+                  topologyKey: kubernetes.io/hostname
+                  
+        priorityClassName: system-cluster-critical
+        
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+              
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: https
+            scheme: HTTPS
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+          
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: https
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+          
+        serviceMonitor:
+          enabled: true
+          namespace: monitoring
+          interval: 30s
+          scrapeTimeout: 10s
+          
+        prometheusRule:
+          enabled: true
+          namespace: monitoring
+          
+        extraArgs:
+          - --v=2
+          
+        hostNetwork:
+          enabled: false
+          
+        dnsPolicy: ClusterFirst
+        
+        dnsConfig: {}
+        
+        updateStrategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxUnavailable: 1
+            
+        deploymentAnnotations: {}
+        
+        podAnnotations: {}
+        
+        podLabels: {}
+        
+        extraVolumes: []
+        
+        extraVolumeMounts: []
+        
+        extraEnv: []
+        
+        envFrom: []
+        
+        probes:
+          liveness: true
+          readiness: true
+          
+        networkPolicy:
+          enabled: false
+          
+        podDisruptionBudget:
+          enabled: false
+          
+        horizontalPodAutoscaler:
+          enabled: false
+          
+        verticalPodAutoscaler:
+          enabled: false
+          
+        test:
+          enabled: false
+          
+        extraManifests: []
+        
+        config:
+          # Additional configuration for metrics-server
+          cert-dir: /tmp
+          secure-port: 4443
+          kubelet-insecure-tls: true
+          kubelet-preferred-address-types: InternalIP,ExternalIP,Hostname
+          metric-resolution: 15s
+          
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=false
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 10

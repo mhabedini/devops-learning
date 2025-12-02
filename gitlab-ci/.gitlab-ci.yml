@@ -1,0 +1,86 @@
+# GitLab CI/CD Pipeline Configuration
+# Main pipeline configuration that includes reusable templates
+
+stages:
+  - validate
+  - build
+  - test
+  - security
+  - deploy
+  - cleanup
+
+variables:
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  REGISTRY: "registry.gitlab.com"
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  LATEST_TAG: $CI_REGISTRY_IMAGE:latest
+
+# Include reusable templates
+include:
+  - local: '/gitlab-ci/templates/build.yml'
+  - local: '/gitlab-ci/templates/test.yml'
+  - local: '/gitlab-ci/templates/deploy.yml'
+  - local: '/gitlab-ci/templates/security.yml'
+
+# Workflow rules
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+# Global before_script
+before_script:
+  - echo "Starting pipeline for $CI_COMMIT_REF_NAME"
+  - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+
+# Global after_script
+after_script:
+  - echo "Pipeline completed for $CI_COMMIT_REF_NAME"
+
+# Merge Request Pipeline
+.merge_request_pipeline: &merge_request_pipeline
+  only:
+    - merge_requests
+
+# Main Branch Pipeline
+.main_branch_pipeline: &main_branch_pipeline
+  only:
+    - $CI_DEFAULT_BRANCH
+
+# Tag Pipeline
+.tag_pipeline: &tag_pipeline
+  only:
+    - tags
+
+# Development Environment
+development:
+  <<: *main_branch_pipeline
+  variables:
+    ENVIRONMENT: "development"
+    KUBE_CONFIG: $KUBE_CONFIG_DEV
+    ARGOCD_SERVER: $ARGOCD_SERVER_DEV
+    ARGOCD_AUTH_TOKEN: $ARGOCD_AUTH_TOKEN_DEV
+
+# Staging Environment
+staging:
+  <<: *tag_pipeline
+  variables:
+    ENVIRONMENT: "staging"
+    KUBE_CONFIG: $KUBE_CONFIG_STAGING
+    ARGOCD_SERVER: $ARGOCD_SERVER_STAGING
+    ARGOCD_AUTH_TOKEN: $ARGOCD_AUTH_TOKEN_STAGING
+
+# Production Environment
+production:
+  <<: *tag_pipeline
+  variables:
+    ENVIRONMENT: "production"
+    KUBE_CONFIG: $KUBE_CONFIG_PROD
+    ARGOCD_SERVER: $ARGOCD_SERVER_PROD
+    ARGOCD_AUTH_TOKEN: $ARGOCD_AUTH_TOKEN_PROD
+  when: manual
+  allow_failure: false

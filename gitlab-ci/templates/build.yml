@@ -1,0 +1,90 @@
+# Build Stage Template
+# Template for building Docker images
+
+.build_template: &build_template
+  stage: build
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_BUILDKIT: 1
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+
+# Laravel Backend Build
+build:laravel:
+  <<: *build_template
+  script:
+    - cd apps/laravel-backend
+    - docker build -t $CI_REGISTRY_IMAGE/laravel-backend:$CI_COMMIT_SHORT_SHA .
+    - docker build -t $CI_REGISTRY_IMAGE/laravel-backend:latest .
+    - docker push $CI_REGISTRY_IMAGE/laravel-backend:$CI_COMMIT_SHORT_SHA
+    - docker push $CI_REGISTRY_IMAGE/laravel-backend:latest
+  only:
+    changes:
+      - apps/laravel-backend/**/*
+      - docker/laravel/**/*
+  artifacts:
+    reports:
+      dotenv: build.env
+    expire_in: 1 day
+
+# Next.js Frontend Build
+build:nextjs:
+  <<: *build_template
+  script:
+    - cd apps/nextjs-frontend
+    - docker build -t $CI_REGISTRY_IMAGE/nextjs-frontend:$CI_COMMIT_SHORT_SHA .
+    - docker build -t $CI_REGISTRY_IMAGE/nextjs-frontend:latest .
+    - docker push $CI_REGISTRY_IMAGE/nextjs-frontend:$CI_COMMIT_SHORT_SHA
+    - docker push $CI_REGISTRY_IMAGE/nextjs-frontend:latest
+  only:
+    changes:
+      - apps/nextjs-frontend/**/*
+      - docker/nextjs/**/*
+  artifacts:
+    reports:
+      dotenv: build.env
+    expire_in: 1 day
+
+# Redis Build
+build:redis:
+  <<: *build_template
+  script:
+    - cd docker/redis
+    - docker build -t $CI_REGISTRY_IMAGE/redis:$CI_COMMIT_SHORT_SHA .
+    - docker build -t $CI_REGISTRY_IMAGE/redis:latest .
+    - docker push $CI_REGISTRY_IMAGE/redis:$CI_COMMIT_SHORT_SHA
+    - docker push $CI_REGISTRY_IMAGE/redis:latest
+  only:
+    changes:
+      - docker/redis/**/*
+
+# PostgreSQL Build
+build:postgres:
+  <<: *build_template
+  script:
+    - cd docker/postgres
+    - docker build -t $CI_REGISTRY_IMAGE/postgres:$CI_COMMIT_SHORT_SHA .
+    - docker build -t $CI_REGISTRY_IMAGE/postgres:latest .
+    - docker push $CI_REGISTRY_IMAGE/postgres:$CI_COMMIT_SHORT_SHA
+    - docker push $CI_REGISTRY_IMAGE/postgres:latest
+  only:
+    changes:
+      - docker/postgres/**/*
+
+# Multi-architecture build support
+build:multiarch:
+  <<: *build_template
+  script:
+    - |
+      docker buildx create --use --name multiarch-builder || true
+      docker buildx build \\
+        --platform linux/amd64,linux/arm64 \\
+        --push \\
+        --tag $CI_REGISTRY_IMAGE/multiarch:$CI_COMMIT_SHORT_SHA \\
+        --tag $CI_REGISTRY_IMAGE/multiarch:latest \\
+        .
+  only:
+    - tags
+  when: manual

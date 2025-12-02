@@ -1,0 +1,114 @@
+# Test Stage Template
+# Template for running tests and quality checks
+
+.test_template: &test_template
+  stage: test
+  image: node:18
+  services:
+    - postgres:15
+    - redis:7
+  variables:
+    POSTGRES_DB: test_db
+    POSTGRES_USER: test_user
+    POSTGRES_PASSWORD: test_password
+    REDIS_URL: redis://redis:6379
+    NODE_ENV: test
+
+# Laravel Tests
+test:laravel:
+  <<: *test_template
+  image: php:8.2-cli
+  before_script:
+    - apt-get update -y && apt-get install -y git unzip
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - cd apps/laravel-backend
+    - composer install --no-interaction --prefer-dist --optimize-autoloader
+    - cp .env.testing .env
+    - php artisan key:generate
+    - php artisan migrate --force
+  script:
+    - php artisan test --coverage-clover=coverage.xml
+    - php artisan test --parallel
+  coverage: '/^\s*Lines:\s*\d+.\d+\%/'
+  artifacts:
+    reports:
+      junit: tests/results/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/laravel-backend/**/*
+
+# Next.js Tests
+test:nextjs:
+  <<: *test_template
+  before_script:
+    - cd apps/nextjs-frontend
+    - npm ci
+  script:
+    - npm run test:ci
+    - npm run test:e2e:ci
+    - npm run lint
+    - npm run type-check
+  coverage: '/^\s*All files[^|]*\|[^|]*\s+(\d+.\d+)/'
+  artifacts:
+    reports:
+      junit: tests/results/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/nextjs-frontend/**/*
+
+# API Integration Tests
+test:api-integration:
+  <<: *test_template
+  image: postman/newman:latest
+  script:
+    - newman run tests/postman/api-tests.json \\
+        --environment tests/postman/environment.json \\
+        --reporters junit,cli \\
+        --reporter-junit-export tests/results/api-tests.xml
+  artifacts:
+    reports:
+      junit: tests/results/api-tests.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/laravel-backend/routes/api.php
+      - tests/postman/**/*
+
+# Performance Tests
+test:performance:
+  <<: *test_template
+  image: loadimpact/k6:latest
+  script:
+    - k6 run --summary-trend-stats="avg,min,med,max,p(95),p(99)" tests/performance/load-test.js
+  artifacts:
+    reports:
+      junit: tests/results/performance-tests.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/laravel-backend/**/*
+      - apps/nextjs-frontend/**/*
+  when: manual
+
+# Security Tests
+test:security:
+  <<: *test_template
+  image: securecodewarrior/docker-sast
+  script:
+    - sast-scan --source . --type php --output tests/results/security-report.json
+    - sast-scan --source . --type javascript --output tests/results/security-report-js.json
+  artifacts:
+    reports:
+      junit: tests/results/security-tests.xml
+    expire_in: 1 week
+  allow_failure: true
+  only:
+    - schedules

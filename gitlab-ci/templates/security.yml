@@ -1,0 +1,176 @@
+# Security Stage Template
+# Template for security scanning and compliance checks
+
+.security_template: &security_template
+  stage: security
+  allow_failure: true
+
+# Container Security Scanning
+security:container-scan:
+  <<: *security_template
+  image: aquasec/trivy:latest
+  script:
+    - |
+      # Scan Laravel backend image
+      trivy image --severity HIGH,CRITICAL \\
+        --exit-code 1 \\
+        --no-progress \\
+        --format template --template "@contrib/sarif.tpl" \\
+        --output trivy-laravel.sarif \\
+        $CI_REGISTRY_IMAGE/laravel-backend:$CI_COMMIT_SHORT_SHA
+      
+      # Scan Next.js frontend image
+      trivy image --severity HIGH,CRITICAL \\
+        --exit-code 1 \\
+        --no-progress \\
+        --format template --template "@contrib/sarif.tpl" \\
+        --output trivy-nextjs.sarif \\
+        $CI_REGISTRY_IMAGE/nextjs-frontend:$CI_COMMIT_SHORT_SHA
+  artifacts:
+    reports:
+      sast: trivy-laravel.sarif
+      sast: trivy-nextjs.sarif
+    expire_in: 1 week
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# Dependency Security Scanning
+security:dependency-scan:
+  <<: *security_template
+  image: returntocorp/semgrep:latest
+  script:
+    - |
+      # Scan Laravel dependencies
+      cd apps/laravel-backend
+      semgrep --config=auto --sarif --output=semgrep-laravel.sarif .
+      
+      # Scan Next.js dependencies
+      cd ../nextjs-frontend
+      semgrep --config=auto --sarif --output=semgrep-nextjs.sarif .
+  artifacts:
+    reports:
+      sast: semgrep-laravel.sarif
+      sast: semgrep-nextjs.sarif
+    expire_in: 1 week
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# Secret Detection
+security:secret-detection:
+  <<: *security_template
+  image: trufflesecurity/trufflehog:latest
+  script:
+    - |
+      # Scan for secrets in repository
+      trufflehog git https://gitlab-ci-token:${CI_JOB_TOKEN}@$CI_SERVER_HOST/$CI_PROJECT_PATH.git \\
+        --branch=$CI_COMMIT_REF_NAME \\
+        --json --output=secrets.json
+      
+      # Check if any secrets were found
+      if [ -s secrets.json ]; then
+        echo "Potential secrets detected!"
+        cat secrets.json
+        exit 1
+      fi
+  artifacts:
+    reports:
+      secret_detection: secrets.json
+    expire_in: 1 week
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# Infrastructure Security Scanning
+security:infra-scan:
+  <<: *security_template
+  image: bridgecrew/checkov:latest
+  script:
+    - |
+      # Scan Terraform configurations
+      checkov -d terraform/ --output-file-path checkov-terraform.sarif --output sarif
+      
+      # Scan Kubernetes manifests
+      checkov -d gitops/ --output-file-path checkov-k8s.sarif --output sarif
+      
+      # Scan Dockerfiles
+      checkov -f docker/laravel/Dockerfile --output-file-path checkov-docker-laravel.sarif --output sarif
+      checkov -f docker/nextjs/Dockerfile --output-file-path checkov-docker-nextjs.sarif --output sarif
+  artifacts:
+    reports:
+      sast: checkov-terraform.sarif
+      sast: checkov-k8s.sarif
+      sast: checkov-docker-laravel.sarif
+      sast: checkov-docker-nextjs.sarif
+    expire_in: 1 week
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# License Compliance
+security:license-compliance:
+  <<: *security_template
+  image: fossa/fossa-cli:latest
+  script:
+    - |
+      # Analyze dependencies for license compliance
+      cd apps/laravel-backend
+      fossa analyze --output > laravel-licenses.json
+      
+      cd ../nextjs-frontend
+      fossa analyze --output > nextjs-licenses.json
+  artifacts:
+    reports:
+      license_scanning: laravel-licenses.json
+      license_scanning: nextjs-licenses.json
+    expire_in: 1 week
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# SAST (Static Application Security Testing)
+security:sast:
+  <<: *security_template
+  image: sonarsource/sonar-scanner-cli:latest
+  script:
+    - |
+      # SonarQube analysis for Laravel
+      cd apps/laravel-backend
+      sonar-scanner \\
+        -Dsonar.projectKey=laravel-backend \\
+        -Dsonar.sources=. \\
+        -Dsonar.host.url=$SONAR_HOST_URL \\
+        -Dsonar.login=$SONAR_TOKEN
+      
+      # SonarQube analysis for Next.js
+      cd ../nextjs-frontend
+      sonar-scanner \\
+        -Dsonar.projectKey=nextjs-frontend \\
+        -Dsonar.sources=. \\
+        -Dsonar.host.url=$SONAR_HOST_URL \\
+        -Dsonar.login=$SONAR_TOKEN
+  allow_failure: true
+  only:
+    - $CI_DEFAULT_BRANCH
+    - tags
+
+# DAST (Dynamic Application Security Testing)
+security:dast:
+  <<: *security_template
+  image: owasp/zap2docker-stable:latest
+  script:
+    - |
+      # Run OWASP ZAP baseline scan
+      zap-baseline.py -t $DAST_TARGET_URL -r zap-report.html -x zap-report.xml
+      
+      # Convert to GitLab format
+      python3 /zap/convert.py zap-report.xml zap-report.json
+  artifacts:
+    reports:
+      dast: zap-report.json
+    expire_in: 1 week
+  only:
+    - staging
+    - production
+  when: manual
